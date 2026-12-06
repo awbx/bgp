@@ -3,3 +3,6 @@ __pycache__/
 
 # 42 subject: not ours to publish
 en.subject.pdf
+
+# personal notes, kept locally
+ROADMAP.md
