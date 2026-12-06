@@ -1,0 +1,94 @@
+# ---------------------------------------------------------------
+# routeur_asabani-4 — P3, leaf / VTEP
+#    Uplink:   eth2 → routeur_asabani-1 (RR)   10.1.1.8/30  (10.1.1.10 here)
+#    Host:     eth0 → host_asabani-3  (no IP: the leaf only switches it)
+#    Loopback: 1.1.1.4/32 (router ID, BGP source, VXLAN source)
+#
+#    Paste section by section in the node's console.
+#    The FRR parts go to vtysh through a here-document (<< 'EOF' ... EOF).
+# ---------------------------------------------------------------
+
+# ---------------------------------------------------------------
+# 1. Underlay addresses
+#    /30 = 2 usable addresses: one per end of a point-to-point link
+#    lo  = loopback: always up, never tied to one cable, so it is the
+#          stable identity of the router (BGP and VXLAN use it)
+# ---------------------------------------------------------------
+ip link set eth2 up
+
+vtysh << 'EOF'
+configure terminal
+interface eth2
+ ip address 10.1.1.10/30
+interface lo
+ ip address 1.1.1.4/32
+end
+EOF
+
+# ---------------------------------------------------------------
+# 2. OSPF (underlay routing)
+#    Announces the uplink and the loopback in area 0, and learns the
+#    other loopbacks 1.1.1.x through the RR (check: show ip route)
+# ---------------------------------------------------------------
+vtysh << 'EOF'
+configure terminal
+router ospf
+ network 10.1.1.8/30 area 0
+ network 1.1.1.4/32 area 0
+end
+EOF
+
+# ---------------------------------------------------------------
+# 3. BGP session with the route reflector
+#    router bgp 1         : AS 1, the same for every router (iBGP)
+#    neighbor 1.1.1.1     : only the RR, never the other leaves
+#    update-source lo     : the session starts from 1.1.1.4, the
+#                           address the RR expects (listen range)
+#    l2vpn evpn activate  : exchange EVPN routes with the RR
+#                           (check: show bgp summary)
+# ---------------------------------------------------------------
+vtysh << 'EOF'
+configure terminal
+router bgp 1
+ neighbor 1.1.1.1 remote-as 1
+ neighbor 1.1.1.1 update-source lo
+ address-family l2vpn evpn
+  neighbor 1.1.1.1 activate
+ exit-address-family
+end
+EOF
+
+# ---------------------------------------------------------------
+# 4. VXLAN + bridge (data plane, same idea as P2)
+#    id 10          : VNI 10
+#    local 1.1.1.4  : tunnel source = the loopback announced by BGP
+#    dstport 4789   : standard VXLAN UDP port
+#    nolearning     : no remote / group anymore: remote MACs are not
+#                     learned from traffic, BGP EVPN installs them
+#    br0            : joins the host port (eth0) and the tunnel
+# ---------------------------------------------------------------
+ip link add br0 type bridge
+ip link set br0 up
+ip link add vxlan10 type vxlan id 10 local 1.1.1.4 dstport 4789 nolearning
+ip link set vxlan10 master br0
+ip link set vxlan10 up
+ip link set eth0 master br0
+ip link set eth0 up
+
+# ---------------------------------------------------------------
+# 5. EVPN: announce the VNI and the local MACs
+#    advertise-all-vni : every VXLAN interface in a bridge (vxlan10)
+#                        is announced to the RR:
+#                        - type 3 route: "I am a VTEP for VNI 10"
+#                        - type 2 route: "this MAC is behind me", one
+#                          per host MAC seen on br0 (no host IP needed)
+#                        (check: show bgp l2vpn evpn)
+# ---------------------------------------------------------------
+vtysh << 'EOF'
+configure terminal
+router bgp 1
+ address-family l2vpn evpn
+  advertise-all-vni
+ exit-address-family
+end
+EOF

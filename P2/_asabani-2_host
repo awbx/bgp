@@ -1,0 +1,11 @@
+# ---------------------------------------------------------------
+# host_asabani-2 — P2 (same for static and multicast mode)
+# ---------------------------------------------------------------
+
+# ---------------------------------------------------------------
+# IP on the link to routeur_asabani-2
+#    Same subnet as host_asabani-1: the hosts don't know about VXLAN,
+#    they behave as if plugged into the same switch, so no gateway is needed.
+# ---------------------------------------------------------------
+ip addr add 30.1.1.2/24 dev eth1
+ip link set eth1 up

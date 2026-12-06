@@ -1,0 +1,22 @@
+# host_asabani-1 — P1, host image (Dockerfile)
+#
+# Build (from the repository root, inside the GNS3 VM):
+#   docker build -t badass-host -f P1/_asabani-1_host P1
+# Then in GNS3: Preferences → Docker containers → New → badass-host:latest
+#   console type: telnet, start command: empty (uses CMD below)
+#
+# This image is used for every host in P1, P2 and P3.
+#
+# Alpine Linux ships busybox, which provides the tools a host needs:
+# sh, ip, ping, ifconfig, arp, arping, traceroute...
+#
+# No IP address is configured here (required by the subject): each project
+# configures the interfaces of its own nodes.
+
+# Pinned so the image doesn't change before the defense.
+FROM alpine:3.22
+
+# The GNS3 console attaches to this shell.
+# The shell runs in a loop: leaving it (exit, Ctrl+D) opens a new one instead
+# of stopping the container, which would leave the GNS3 node in a broken state.
+CMD ["sh", "-c", "while true; do sh; sleep 1; done"]

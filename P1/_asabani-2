@@ -1,0 +1,42 @@
+# routeur_asabani — P1, router image (Dockerfile)
+#
+# Build (from the repository root, inside the GNS3 VM):
+#   docker build -t badass-router -f P1/_asabani-2 P1
+# Then in GNS3: Preferences → Docker containers → New → badass-router:latest
+#   console type: telnet, start command: empty (uses CMD below)
+#
+# This image is used for every router in P1, P2 and P3.
+#
+# Requirements from the subject, and how this image meets them:
+#   - packet routing software (zebra/quagga) → FRRouting (FRR), the maintained fork
+#                                              of Quagga; zebra manages the kernel routes
+#   - BGPD active                            → bgpd   (P3: BGP EVPN)
+#   - OSPFD active                           → ospfd  (P3: underlay)
+#   - IS-IS routing engine                   → isisd
+#   - busybox                                → included (the FRR image is Alpine-based)
+#
+# Check inside a running node:
+#   ps                               → watchfrr, zebra, bgpd, ospfd, isisd
+#   vtysh -c "show running-config"   → FRR's CLI answers
+#
+# No IP address is configured here (required by the subject): each project
+# configures the interfaces of its own nodes.
+
+# quay.io publishes FRR for both amd64 and arm64; Docker Hub's
+# frrouting/frr is amd64-only. Pinned so the image doesn't change before the defense.
+FROM quay.io/frrouting/frr:10.5.0
+
+# Enable bgpd, ospfd and isisd (zebra is always on).
+# Fail the build if any of them is still disabled.
+RUN sed -i -E 's/^(bgpd|ospfd|isisd)=no/\1=yes/' /etc/frr/daemons \
+    && grep -qx 'bgpd=yes'  /etc/frr/daemons \
+    && grep -qx 'ospfd=yes' /etc/frr/daemons \
+    && grep -qx 'isisd=yes' /etc/frr/daemons \
+    && touch /etc/frr/vtysh.conf
+
+# Start FRR in the background, then give the GNS3 console a shell.
+# (The default command keeps watchfrr in the foreground, so the console
+# would only show its logs.)
+# The shell runs in a loop: leaving it (exit, Ctrl+D) opens a new one instead
+# of stopping the container, which would leave the GNS3 node in a broken state.
+CMD ["sh", "-c", "/usr/lib/frr/frrinit.sh start; while true; do sh; sleep 1; done"]

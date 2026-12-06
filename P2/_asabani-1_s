@@ -1,0 +1,30 @@
+# ---------------------------------------------------------------
+# routeur_asabani-1 — P2, VXLAN static (unicast) mode
+# ---------------------------------------------------------------
+
+# ---------------------------------------------------------------
+# 1. Underlay: IP on the link to the switch
+# ---------------------------------------------------------------
+ip addr add 10.1.1.1/24 dev eth0
+ip link set eth0 up
+
+# ---------------------------------------------------------------
+# 2. VXLAN tunnel to routeur_asabani-2
+#    id 10            : VNI, must match the other router
+#    remote 10.1.1.2  : the other router (where wrapped frames are sent)
+#    local 10.1.1.1   : my underlay IP (source of the wrapped packets)
+#    dstport 4789     : standard VXLAN UDP port
+#    dev eth0         : underlay interface the tunnel runs on
+# ---------------------------------------------------------------
+ip link add vxlan10 type vxlan id 10 remote 10.1.1.2 local 10.1.1.1 dstport 4789 dev eth0
+ip link set vxlan10 up
+
+# ---------------------------------------------------------------
+# 3. Bridge br0: software switch joining the host port (eth1) and the tunnel
+#    No IP on br0 or eth1: the router only switches host traffic (L2)
+# ---------------------------------------------------------------
+ip link add br0 type bridge
+ip link set br0 up
+ip link set eth1 master br0
+ip link set eth1 up
+ip link set vxlan10 master br0

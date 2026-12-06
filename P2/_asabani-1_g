@@ -1,0 +1,31 @@
+# ---------------------------------------------------------------
+# routeur_asabani-1 — P2, VXLAN multicast (group) mode
+# ---------------------------------------------------------------
+
+# ---------------------------------------------------------------
+# 1. Underlay: IP on the link to the switch
+# ---------------------------------------------------------------
+ip addr add 10.1.1.1/24 dev eth0
+ip link set eth0 up
+
+# ---------------------------------------------------------------
+# 2. VXLAN tunnel in multicast mode
+#    id 10              : VNI, must match the other router
+#    group 239.1.1.1    : multicast group joined by every router of VNI 10
+#                         broadcasts (e.g. ARP) are sent to the group,
+#                         known MACs are sent directly to their router
+#    dstport 4789       : standard VXLAN UDP port
+#    dev eth0           : required in group mode: the group is joined on eth0
+# ---------------------------------------------------------------
+ip link add vxlan10 type vxlan id 10 group 239.1.1.1 dstport 4789 dev eth0
+ip link set vxlan10 up
+
+# ---------------------------------------------------------------
+# 3. Bridge br0: software switch joining the host port (eth1) and the tunnel
+#    No IP on br0 or eth1: the router only switches host traffic (L2)
+# ---------------------------------------------------------------
+ip link add br0 type bridge
+ip link set br0 up
+ip link set eth1 master br0
+ip link set eth1 up
+ip link set vxlan10 master br0

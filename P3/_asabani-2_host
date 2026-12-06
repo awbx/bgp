@@ -1,0 +1,13 @@
+# ---------------------------------------------------------------
+# host_asabani-2 — P3
+# ---------------------------------------------------------------
+
+# ---------------------------------------------------------------
+# IP on the link to routeur_asabani-3
+#    Optional for EVPN: the leaf announces this host's MAC (type 2
+#    route) as soon as the host sends a frame, even without an IP.
+#    The IP is only needed to ping the other hosts.
+#    All hosts share 20.1.1.0/24: one L2 network over VXLAN 10.
+# ---------------------------------------------------------------
+ip addr add 20.1.1.2/24 dev eth0
+ip link set eth0 up

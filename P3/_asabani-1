@@ -1,0 +1,78 @@
+# ---------------------------------------------------------------
+# routeur_asabani-1 — P3, spine / route reflector (RR)
+#    No host, no VXLAN: it only routes the underlay (OSPF) and
+#    relays BGP EVPN routes between the leaves (route reflection).
+#
+#    Links:  eth0 → routeur_asabani-2   10.1.1.0/30  (.1 here)
+#            eth1 → routeur_asabani-3   10.1.1.4/30  (.5 here)
+#            eth2 → routeur_asabani-4   10.1.1.8/30  (.9 here)
+#    Loopback: 1.1.1.1/32 (router ID, BGP source address)
+#
+#    Paste section by section in the node's console.
+#    The FRR parts go to vtysh through a here-document (<< 'EOF' ... EOF).
+# ---------------------------------------------------------------
+
+# ---------------------------------------------------------------
+# 1. Underlay addresses
+#    /30 = 2 usable addresses: one per end of a point-to-point link
+#    lo  = loopback: always up, never tied to one cable, so it is the
+#          stable identity of the router (BGP peers talk lo to lo)
+# ---------------------------------------------------------------
+ip link set eth0 up
+ip link set eth1 up
+ip link set eth2 up
+
+vtysh << 'EOF'
+configure terminal
+interface eth0
+ ip address 10.1.1.1/30
+interface eth1
+ ip address 10.1.1.5/30
+interface eth2
+ ip address 10.1.1.9/30
+interface lo
+ ip address 1.1.1.1/32
+end
+EOF
+
+# ---------------------------------------------------------------
+# 2. OSPF (underlay routing)
+#    Announces the links and the loopback in area 0, so every router
+#    learns a route to every loopback 1.1.1.x (check: show ip route)
+# ---------------------------------------------------------------
+vtysh << 'EOF'
+configure terminal
+router ospf
+ network 10.1.1.0/30 area 0
+ network 10.1.1.4/30 area 0
+ network 10.1.1.8/30 area 0
+ network 1.1.1.1/32 area 0
+end
+EOF
+
+# ---------------------------------------------------------------
+# 3. BGP EVPN route reflector
+#    router bgp 1               : AS 1, the same for every router (iBGP)
+#    peer-group ibgp            : one set of settings shared by all leaves
+#    update-source lo           : sessions use the loopback 1.1.1.1
+#    bgp listen range           : dynamic neighbors: any leaf whose
+#                                 loopback is in 1.1.1.0/29 may connect,
+#                                 the leaves are not listed one by one
+#    l2vpn evpn activate        : exchange EVPN routes (MACs, VTEPs)
+#    route-reflector-client     : routes learned from one leaf are
+#                                 reflected to the other leaves
+#                                 (iBGP never forwards them otherwise)
+# ---------------------------------------------------------------
+vtysh << 'EOF'
+configure terminal
+router bgp 1
+ neighbor ibgp peer-group
+ neighbor ibgp remote-as 1
+ neighbor ibgp update-source lo
+ bgp listen range 1.1.1.0/29 peer-group ibgp
+ address-family l2vpn evpn
+  neighbor ibgp activate
+  neighbor ibgp route-reflector-client
+ exit-address-family
+end
+EOF

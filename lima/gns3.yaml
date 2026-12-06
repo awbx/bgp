@@ -1,0 +1,115 @@
+# Lima VM running the GNS3 server + Docker for the BADASS project.
+# The GNS3 GUI runs on the Mac and connects to this VM.
+#
+#   limactl start --name=gns3 lima/gns3.yaml
+#   limactl shell gns3 -- ip -4 -br addr show lima0    # VM IP for GNS3.app
+#
+# GNS3_VERSION must match the Mac app exactly (GNS3.app → About).
+
+vmType: vz
+cpus: 4
+memory: "8GiB"
+disk: "40GiB"
+
+images:
+  - location: "https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-24.04-server-cloudimg-arm64.img"
+    arch: "aarch64"
+  - location: "https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-24.04-server-cloudimg-amd64.img"
+    arch: "x86_64"
+
+# The project repo, writable from inside the VM (to run `docker build` on it).
+mounts:
+  - location: "~/cursus/bgp"
+    writable: true
+
+# Gives the VM its own IP (192.168.64.x) that the Mac can reach directly,
+# so GNS3.app can open node consoles and captures without port forwarding.
+networks:
+  - vzNAT: true
+
+# Lima's own containerd is not needed; GNS3 uses Docker.
+containerd:
+  system: false
+  user: false
+
+env:
+  GNS3_VERSION: "2.2.62"
+
+provision:
+  - mode: user
+    script: |
+      #!/bin/bash
+      set -eux -o pipefail
+
+      # --- packages -------------------------------------------------------
+      sudo apt-get update
+      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+        docker.io git build-essential libpcap-dev python3-venv python3-dev \
+        dynamips   # runs GNS3's built-in Ethernet switch
+      sudo usermod -aG docker "$USER"
+
+      # --- ubridge (connects GNS3 nodes together) -------------------------
+      if ! command -v ubridge >/dev/null; then
+        rm -rf /tmp/ubridge
+        git clone --depth 1 https://github.com/GNS3/ubridge.git /tmp/ubridge
+        make -C /tmp/ubridge
+        sudo make -C /tmp/ubridge install
+      fi
+
+      # --- gns3-server, pinned to the Mac GUI version ---------------------
+      if [ ! -x "$HOME/gns3-venv/bin/gns3server" ] || \
+         ! "$HOME/gns3-venv/bin/gns3server" --version | grep -qx "$GNS3_VERSION"; then
+        python3 -m venv "$HOME/gns3-venv"
+        "$HOME/gns3-venv/bin/pip" install --upgrade pip
+        "$HOME/gns3-venv/bin/pip" install "gns3-server==$GNS3_VERSION"
+      fi
+
+      # --- server config --------------------------------------------------
+      # No auth: the vzNAT network is only reachable from this Mac.
+      mkdir -p "$HOME/.config/GNS3/2.2" "$HOME/GNS3/images" "$HOME/GNS3/projects"
+      cat > "$HOME/.config/GNS3/2.2/gns3_server.conf" <<EOF
+      [Server]
+      host = 0.0.0.0
+      port = 3080
+      images_path = $HOME/GNS3/images
+      projects_path = $HOME/GNS3/projects
+      ubridge_path = /usr/local/bin/ubridge
+      auth = False
+      EOF
+
+      # --- systemd service ------------------------------------------------
+      sudo tee /etc/systemd/system/gns3server.service >/dev/null <<EOF
+      [Unit]
+      Description=GNS3 server
+      After=network-online.target docker.service
+      Wants=network-online.target docker.service
+
+      [Service]
+      User=$USER
+      ExecStart=$HOME/gns3-venv/bin/gns3server
+      Restart=on-failure
+
+      [Install]
+      WantedBy=multi-user.target
+      EOF
+      sudo systemctl daemon-reload
+      sudo systemctl enable gns3server
+      sudo systemctl restart gns3server
+
+probes:
+  - description: "gns3-server is listening on :3080"
+    script: |
+      #!/bin/bash
+      set -eux -o pipefail
+      for i in $(seq 1 60); do
+        curl -sf http://127.0.0.1:3080/v2/version && exit 0
+        sleep 5
+      done
+      exit 1
+    hint: "Check `limactl shell gns3 -- journalctl -u gns3server`"
+
+message: |
+  GNS3 server is running.
+  VM IP for GNS3.app → Preferences → Server → Main server:
+    limactl shell {{.Name}} -- ip -4 -br addr show lima0
+  Port: 3080, auth: off. Untick "Enable local server".
